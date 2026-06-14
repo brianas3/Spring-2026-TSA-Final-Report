@@ -1,0 +1,7 @@
+"Model","Rationale"
+"auto.arima (benchmark)","Data-driven baseline"
+"SARIMA(1,1,1)(1,1,1)[7]","Parsimonious ARMA(1,1) both levels"
+"SARIMA(2,1,1)(1,1,1)[7]","PACF shows 2 significant non-seasonal lags"
+"SARIMA(1,1,2)(1,1,1)[7]","ACF shows 2 significant non-seasonal lags"
+"SARIMA(1,1,1)(0,1,1)[7]","SAR term not needed if PACF[7] cuts off"
+"SARIMA(1,1,1)(1,1,0)[7]","SMA term not needed if ACF[7] cuts off"

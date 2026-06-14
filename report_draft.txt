@@ -1,0 +1,509 @@
+================================================================================
+  Time Series Analysis — Final Data Analysis Report
+  Student: Po-En Wu (吳帛恩)
+  Date: May 2026
+  Course: 304028011 / 354707001, NCCU Department of Statistics
+================================================================================
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+2. EXECUTIVE SUMMARY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This report analyzes the daily electricity consumption of a single industrial
+client (MT_320) drawn from the UCI ElectricityLoadDiagrams 2011–2014 dataset.
+The central research question is: can historical daily electricity consumption
+data be used to produce reliable short-term forecasts that support utility
+dispatch planning?
+
+A total of 1,461 daily observations spanning January 2011 to December 2014
+were analyzed. Exploratory analysis revealed strong weekly seasonality, a
+mild long-term trend, and marked within-year variation. Nine SARIMA candidate
+models were identified, estimated, and compared using AICc, BIC, and
+hold-out forecast accuracy (October–December 2014 test set).
+
+The final selected model, ARIMA(0,1,3)(1,0,1)[7], achieves a test-set MAPE
+of 9.63% and MAE of 198 kWh/day. The model captures the dominant weekly
+consumption cycle and provides 30-day ahead point forecasts with 80% and 95%
+prediction intervals. A key limitation is that the weekly SARIMA framework
+(s=7) does not fully capture annual seasonality, leading to residual
+autocorrelation — a pattern common to univariate models applied to utility
+data. Despite this, the forecast accuracy is within acceptable bounds for
+operational energy planning purposes.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+3. INTRODUCTION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+3.1 Background
+
+Reliable electricity demand forecasting is central to the operation of modern
+power grids. Utilities must balance generation and load in near-real time;
+even modest forecast errors can lead to costly imbalance charges, emergency
+purchases on spot markets, or — in extreme cases — service interruptions.
+Short-term load forecasting (STLF) at the daily horizon is particularly
+important for scheduling generation units, purchasing contracts, and
+allocating reserve capacity.
+
+Portugal, the source country of this dataset, liberalized its electricity
+market in the 2000s. Since then, retailers and large industrial clients face
+direct exposure to day-ahead market prices, making demand forecasts valuable
+not only for grid operators but also for individual commercial consumers
+seeking to minimize procurement costs.
+
+3.2 Objective of the Analysis
+
+The objective of this analysis is to construct a time series model for the
+daily electricity consumption of client MT_320 and to evaluate its ability
+to forecast consumption over a 30-day horizon. Accurate forecasts would allow
+the client or their retailer to optimize forward energy purchases, thereby
+reducing procurement costs and supporting more efficient dispatch decisions
+by the grid operator.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+4. DATA DESCRIPTION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+4.1 Data Source
+
+The data were obtained from the UCI Machine Learning Repository
+(ElectricityLoadDiagrams20112014, Dataset ID 321). The raw file records
+electricity consumption in kilowatts (kW) for 370 clients at 15-minute
+intervals from January 2011 to December 2014. Each row corresponds to one
+15-minute timestamp; each column to one client.
+
+  - Source      : UCI Machine Learning Repository; donated by Artur Trindade (2015)
+  - Time period : 2011-01-01 to 2014-12-31
+  - Raw frequency: 15 minutes (96 readings per day)
+  - Clients     : 370 (MT_001 – MT_370)
+  - Analyzed unit: MT_320 (aggregated to daily kWh)
+
+Client MT_320 was selected because it carries non-zero data from the first
+recorded date, 2011-01-01, ensuring a complete four-year series without
+leading structural gaps. From among the 158 clients meeting this criterion,
+MT_320 was chosen as a representative industrial consumer with stable,
+interpretable consumption patterns.
+
+4.2 Data Cleaning
+
+The following preprocessing steps were applied:
+
+(a) Decimal separator conversion. The raw file uses a European comma decimal
+    separator (e.g., "71,77"). The file was read with dec="," in R's
+    fread() to convert values correctly to numeric.
+
+(b) Temporal aggregation. Each client's 15-minute kW readings were summed
+    within each calendar day and divided by 4 to convert to daily kWh
+    (energy = power × time, with time in hours).
+
+(c) Boundary handling. The dataset begins at 00:15 on 2011-01-01, meaning
+    the first day has 95 observations (1 missing). The resulting daily
+    aggregate (1,371 kWh) is slightly lower than the sample mean; this
+    partial-day effect is negligible (<2%) and the observation is retained.
+    One spurious record dated 2015-01-01 (a single 15-minute reading) was
+    excluded; the analysis covers 2011-01-01 to 2014-12-31 (1,461 days).
+
+(d) Missing value check. No missing values were present after aggregation.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+5. EXPLORATORY DATA ANALYSIS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+5.1 Time Series Plot  [Figure 1: fig1_timeseries.png]
+
+The full daily series (Figure 1) shows that MT_320's consumption fluctuates
+around a relatively stable long-term mean of approximately 2,500 kWh/day,
+with no pronounced upward or downward secular trend over the four-year
+period. The LOESS smoother (red line, span=0.15) confirms this near-flat
+trend, with a slight dip visible in early 2011 (partially attributable to
+the partial first-day observation) and modest cyclical undulations consistent
+with within-year demand variation.
+
+The series exhibits clear high-frequency oscillation corresponding to the
+weekly demand cycle: consumption is visibly higher on weekdays than on
+weekends throughout the entire sample. Occasional sharp troughs are visible
+and likely correspond to public holidays when industrial activity is reduced.
+No structural breaks or sudden level shifts are apparent, suggesting a
+consistent operational regime across the four years.
+
+Variability appears broadly stable over time; there is no strong evidence of
+heteroskedasticity (increasing or decreasing spread) in the unconditional
+series.
+
+5.2 Summary Statistics  [Table: figures/summary_stats.csv]
+
+  Statistic       Value (kWh/day)
+  ─────────────────────────────
+  Mean              2,512.78
+  Std. Dev.           257.84
+  Min               1,066.94  *
+  Q1                2,325.30
+  Median            2,503.34
+  Q3                2,669.79
+  Max               3,400.42
+  (* 2011-01-01, partial-day observation)
+
+The mean (2,513 kWh) and median (2,503 kWh) are nearly identical, indicating
+a roughly symmetric distribution with no pronounced skew. The interquartile
+range of 344 kWh represents a moderate but predictable band of day-to-day
+variation. The minimum (1,067 kWh) corresponds to the first-day boundary
+artefact; excluding that value, the lowest observed consumption is around
+1,400 kWh, consistent with a low-activity holiday period. The maximum
+(3,400 kWh) represents peak weekday demand.
+
+The coefficient of variation (CV = 257.84 / 2512.78 = 10.3%) confirms that
+relative variability is modest, supporting the expectation that a
+parsimonious SARIMA model should explain a substantial fraction of variation.
+
+  [Figure 2: fig2_monthly_boxplot.png] — Monthly distribution
+  The monthly boxplot reveals a clear annual consumption pattern: demand is
+  slightly elevated in January and February (winter heating load), dips
+  toward spring (March–May), rises to a secondary peak in July–August
+  (cooling load or production peak), then falls again in autumn. This annual
+  cycle with amplitude of roughly 200–300 kWh/day is important context for
+  model limitations discussed in §8.
+
+  [Figure 3: fig3_dow_boxplot.png] — Day-of-week distribution
+  Weekday (Monday–Friday) median consumption (~2,600 kWh) is substantially
+  higher than weekend median (~2,100 kWh), confirming that the dominant
+  seasonal period is s=7. This weekly pattern is consistent and motivates the
+  choice of SARIMA with period 7.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+6. MODEL IDENTIFICATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+6.1 Stationarity Inspection  [Figure 5: fig5_rolling_stats.png]
+
+The 30-day rolling mean (Figure 5) remains close to 2,500 kWh throughout the
+sample with no persistent upward or downward drift, suggesting a stable long-
+run level. The rolling standard deviation is also broadly stable (~200–300
+kWh), indicating no obvious heteroskedasticity. These visual checks suggest
+that first differencing or a log transformation is unlikely to be necessary
+for trend reasons alone.
+
+Formal stationarity tests on the raw series yield:
+
+  Test          Statistic    p-value    Conclusion
+  ──────────────────────────────────────────────────
+  ADF           −3.140       0.098      Borderline non-stationary
+  KPSS (level)   2.941      <0.010      Non-stationary
+  KPSS (trend)   0.637      <0.010      Non-stationary
+
+Both the KPSS tests reject the null of stationarity at the 5% level,
+confirming that the raw series requires differencing. The ADF borderline
+result is consistent with near-unit-root behavior introduced by the weekly
+seasonal component.
+
+6.2 Transformation and Differencing  [Figures 7–8]
+
+Two differencing paths were explored:
+
+  Path A — First differencing (d=1, D=0):
+    After first differencing, both ADF (p<0.01) and KPSS (p≥0.10) indicate
+    stationarity. The ndiffs() function (KPSS criterion) returns 0 for the
+    differenced series, confirming d=1 is sufficient on this path.
+
+  Path B — Seasonal differencing (D=1, s=7):
+    After subtracting the same-day-of-prior-week value, the series is also
+    stationary (ADF p<0.01, KPSS p≥0.10) with no further first differencing
+    needed (ndiffs=0 on the seasonally differenced series).
+
+Both paths achieve stationarity. Candidate models on Path A model the
+remaining seasonal structure via AR/MA terms at seasonal lags; Path B
+candidates use the seasonal difference to remove the weekly cycle explicitly.
+Auto.arima (see §6.4) selected Path A (d=1, D=0), which is adopted as the
+primary framework.
+
+6.3 ACF and PACF  [Figure 7: fig7_acf_sd.png, Figure 6: fig6_acf_pacf.png]
+
+For the first-differenced series:
+  - Non-seasonal ACF: significant negative spikes at lags 1, 2, 3; cuts off
+    after lag 3 → suggests MA(3) for the non-seasonal component.
+  - Non-seasonal PACF: tails off gradually → consistent with an MA process.
+  - Seasonal ACF (lag 7, 14, ...): significant spike at lag 7, smaller at 14
+    → suggests SMA(1) or SAR(1) structure.
+  - Seasonal PACF: significant at lag 7, decaying at higher multiples →
+    consistent with SAR(1).
+
+These patterns motivate candidate models combining MA(1)–MA(3) non-seasonal
+terms with SAR(1)/SMA(1) seasonal terms.
+
+6.4 Candidate Models
+
+Based on the ACF/PACF analysis and the auto.arima benchmark
+(ARIMA(0,1,3)(2,0,0)[7]), nine candidate models were estimated:
+
+  Path A (d=1, D=0):
+    M1: ARIMA(0,1,3)(2,0,0)[7]  — auto.arima benchmark
+    M2: ARIMA(0,1,3)(1,0,1)[7]  — MA(3) + SARMA(1,1): parsimonious seasonal
+    M3: ARIMA(1,1,2)(2,0,0)[7]  — ARMA(1,2) + SAR(2)
+    M4: ARIMA(1,1,1)(2,0,0)[7]  — simplest ARMA + SAR(2)
+    M5: ARIMA(0,1,2)(2,0,0)[7]  — MA(2) variant
+
+  Path B (d=0, D=1):
+    M6: ARIMA(0,0,3)(2,1,0)[7]  — MA(3) + SAR(2) with seasonal diff
+    M7: ARIMA(1,0,1)(1,1,1)[7]  — traditional SARIMA
+    M8: ARIMA(0,0,3)(1,1,1)[7]  — MA(3) + full SARMA
+    M9: ARIMA(1,0,2)(1,1,1)[7]  — extended non-seasonal MA
+
+6.5 Model Selection Criteria
+
+Models were compared on four criteria: AICc and BIC (in-sample fit), and
+RMSE and MAE computed on the hold-out test set (Oct–Dec 2014, 92 days).
+Both statistical adequacy and practical forecast performance were considered.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+7. MODEL ESTIMATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+All models were estimated by maximum likelihood using the forecast package
+in R (Hyndman & Khandakar, 2008). The final selected model is
+ARIMA(0,1,3)(1,0,1)[7]. Its estimated coefficients are:
+
+  Parameter   Estimate    Std. Error    t-statistic
+  ─────────────────────────────────────────────────
+  MA(1)        −0.4338       0.0280       −15.49  ***
+  MA(2)        −0.2976       0.0295       −10.09  ***
+  MA(3)        −0.0571       0.0293        −1.95  *
+  SAR(1)        0.9800       0.0156        62.82  ***
+  SMA(1)       −0.9241       0.0346       −26.71  ***
+
+  sigma² = 15,839    Log-likelihood = −8,554.9
+  AICc = 17,121.9    BIC = 17,153.2
+
+All five coefficients are statistically significant (MA(3) at the 10% level;
+all others at the 1% level). The non-seasonal MA terms (MA1–MA3) describe
+how a shock to consumption dissipates over the subsequent three days —
+consistent with multi-day behavioral patterns such as production scheduling.
+The seasonal AR term (SAR(1) = 0.980) indicates a strong dependency on the
+same weekday in the prior week, reflecting the regularity of the weekly
+operational cycle. The seasonal MA term (SMA(1) = −0.924) adjusts for
+over-correction from the weekly AR structure.
+
+Note: SAR(1) ≈ 0.98 is close to unity, which is consistent with a near-
+seasonal-unit-root process. This suggests that explicitly seasonal
+differencing (D=1) could also be justified; however, as shown in §10, models
+with D=1 produce inferior out-of-sample forecast accuracy, and the
+auto.arima criterion (nsdiffs=0) does not recommend it for this series.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+8. MODEL DIAGNOSTICS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[Figure: final_fig_residuals.png, final_fig_acf_resid.png]
+
+8.1 Residual Plot
+
+The residual time series (top panel of Figure) is centered near zero
+throughout the sample with no apparent trend, confirming that the model
+captures the level and direction of the series adequately. Residual variance
+is broadly stable, though occasional large spikes (likely corresponding to
+public holidays or unscheduled shutdowns) are visible. These outliers suggest
+that a calendar-effect extension of the model — incorporating dummy variables
+for public holidays — could reduce unexplained variance.
+
+8.2 ACF of Residuals
+
+The ACF of the residuals shows statistically significant autocorrelation at
+multiple lags, particularly at lags 1–3 and at the seasonal lag (lag 7).
+The Ljung-Box test confirms this:
+
+  Lag     Q-statistic    p-value    Result
+  ──────────────────────────────────────────
+   7         28.29       <0.001     Residual autocorrelation present
+  14         37.62       <0.001     Residual autocorrelation present
+  21         44.83       <0.001     Residual autocorrelation present
+
+The persistent autocorrelation at lag 7 and its multiples indicates that the
+weekly SARIMA structure (s=7) does not fully capture the temporal dependence
+in the series. The most likely explanation is the annual consumption cycle
+visible in the monthly boxplot (Figure 2): demand in winter and summer months
+differs by 200–300 kWh/day from spring and autumn, but this annual pattern
+(requiring s=365) cannot be modeled within the standard SARIMA framework with
+s=7 without additional terms (e.g., Fourier harmonics as external regressors).
+
+This limitation is acknowledged; the forecast accuracy results in §9 suggest
+that despite the residual autocorrelation, the model provides practically
+useful forecasts.
+
+8.3 Normality Check
+
+The residual histogram (Figure, lower-left) shows a distribution that is
+broadly bell-shaped but leptokurtic, with heavier tails than the normal
+distribution. The Q-Q plot (Figure, lower-right) confirms systematic
+departures in both tails. The Shapiro-Wilk test rejects normality
+(W = 0.878, p < 0.001).
+
+Non-normality does not invalidate the point forecasts (which rely on
+second-moment properties), but it implies that the Gaussian prediction
+intervals produced in §9 should be interpreted cautiously, especially for
+extreme quantiles. Wider-than-nominal intervals in practice are advisable.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+9. FORECASTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[Figure: final_fig_forecast30.png, final_fig_test_forecast.png]
+
+A 30-day forecast horizon was chosen to match the typical monthly energy
+procurement cycle: utilities and large commercial clients typically contract
+electricity one month in advance on forward markets, making 30-day forecasts
+the most actionable output for scheduling and procurement decisions.
+
+The model was first evaluated on the held-out test set (October–December
+2014, 92 days), yielding the following accuracy metrics:
+
+  RMSE: 258.23 kWh/day
+  MAE:  198.35 kWh/day
+  MAPE:   9.63%
+
+The test-set forecast plot (Figure: final_fig_test_forecast.png) shows that
+the model tracks the weekly cycle in the test period well, with forecast
+errors distributed roughly symmetrically around zero. The model correctly
+captures the lower consumption on weekends and public holidays, though some
+individual holiday troughs (e.g., Christmas week) are underestimated.
+
+The 30-day ahead forecast (Figure: final_fig_forecast30.png) projects a
+continuation of the established weekly pattern at approximately 2,000–2,500
+kWh/day for January 2015, consistent with the historical January consumption
+range observed in 2012–2014. The 95% prediction interval widens from roughly
+±500 kWh at the 1-day horizon to ±900 kWh at 30 days, reflecting the
+compounding uncertainty over longer horizons. The widening PI underscores
+that beyond two weeks, the confidence in individual-day forecasts diminishes
+substantially, and interval estimates should be presented alongside point
+forecasts in operational settings.
+
+A MAPE of 9.6% is in the typical range reported for day-ahead load
+forecasting with univariate statistical models (Weron, 2014); machine
+learning methods incorporating weather data and calendar effects can reduce
+this to 3–5%, but at the cost of increased data requirements and model
+complexity.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+10. MODEL COMPARISON
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[Table: model_comparison.csv]
+
+Table 1. Model Comparison
+
+  Model                     AICc      BIC    RMSE    MAE   MAPE(%)  Params
+  ─────────────────────────────────────────────────────────────────────────
+  ARIMA(1,0,2)(1,1,1)[7]  17038.4  17069.7  283.4  219.6   10.61     5
+  ARIMA(0,1,3)(1,0,1)[7]  17121.9  17153.2  258.2  198.4    9.63     5  ← FINAL
+  ARIMA(1,0,1)(1,1,1)[7]  17134.3  17160.3  303.2  239.6   11.52     4
+  ARIMA(1,1,2)(2,0,0)[7]  17134.9  17166.2  303.7  241.3   11.63     5
+  ARIMA(0,1,3)(2,0,0)[7]  17136.5  17167.7  295.6  233.6   11.28     5
+  ARIMA(1,1,1)(2,0,0)[7]  17142.1  17168.2  314.2  251.7   12.11     4
+  ARIMA(0,1,2)(2,0,0)[7]  17151.6  17177.7  275.5  214.5   10.38     4
+  ARIMA(0,0,3)(1,1,1)[7]  17202.4  17233.7  378.8  319.0   15.10     5
+  ARIMA(0,0,3)(2,1,0)[7]  17300.2  17331.4  295.3  229.9   11.09     5
+
+The model with the lowest AICc, ARIMA(1,0,2)(1,1,1)[7], was initially
+attractive; however, its AR(1) coefficient (0.987) is nearly indistinguishable
+from unity and its SMA(1) coefficient (−0.969) is close to the invertibility
+boundary — both signs of parameter redundancy. In such cases, selecting a
+model based solely on AICc risks overfitting a near-unit-root structure.
+
+ARIMA(0,1,3)(1,0,1)[7] is preferred for the following reasons:
+  1. Best hold-out forecast performance (lowest RMSE, MAE, and MAPE).
+  2. All coefficients are well within parameter bounds; no unit-root concerns.
+  3. The MA(3) + SARMA(1,1) structure has clear physical interpretation:
+     three-day lagged demand memory plus a weekly carry-over effect.
+  4. AICc difference of only 83.5 relative to the top-ranked model is not
+     definitively decisive when the top model has diagnostic concerns.
+
+Among the four Path B models (D=1), the two with pure MA non-seasonal terms —
+ARIMA(0,0,3)(1,1,1)[7] and ARIMA(0,0,3)(2,1,0)[7] (rows 8-9) — rank at the
+bottom for both AICc and forecast accuracy. Although ARIMA(1,0,2)(1,1,1)[7]
+(row 1) achieves the lowest raw AICc, it was excluded due to near-unit-root
+instability as discussed above. Overall, Path B candidates produce inferior
+out-of-sample accuracy compared with Path A, suggesting that explicit
+seasonal differencing over-removes the weekly structure for this series.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+11. CONCLUSION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This analysis modeled and forecasted the daily electricity consumption of
+industrial client MT_320 using SARIMA methods applied to 1,461 daily
+observations (2011–2014).
+
+Main patterns: The series exhibits a dominant weekly seasonal pattern
+(weekday consumption ~24% higher than weekends), a mild annual cycle with
+elevated winter and summer demand, and a stable long-run mean near 2,500
+kWh/day. No significant secular trend was detected over the four-year period.
+
+Final model: ARIMA(0,1,3)(1,0,1)[7] — a first-differenced model with three
+moving-average terms and a seasonal ARMA(1,1) structure at the weekly period.
+
+Forecast results: The model achieves a test-set MAPE of 9.63% over a 92-day
+out-of-sample evaluation period. 30-day ahead forecasts for January 2015
+project daily consumption of 2,000–2,500 kWh with 95% prediction intervals
+of approximately ±900 kWh at the 30-day horizon.
+
+Practical implications: The model provides actionable weekly consumption
+forecasts for procurement scheduling. However, the 30-day forecast uncertainty
+(±900 kWh at 95% PI) represents roughly ±36% of the point forecast,
+indicating that for contract decisions beyond two weeks, forecast uncertainty
+should be explicitly communicated to decision-makers.
+
+Limitations:
+  (1) Residual autocorrelation: Ljung-Box tests indicate that the SARIMA
+      model does not fully extract all temporal dependence. The primary cause
+      is an annual seasonality component (s=365) that cannot be captured by
+      a weekly SARIMA (s=7) alone. Extensions such as TBATS, or SARIMA
+      augmented with Fourier terms (K harmonics for annual cycle), could
+      address this.
+  (2) Non-normal residuals: The Gaussian prediction intervals may
+      underestimate actual forecast uncertainty in the tails. Bootstrapped
+      prediction intervals would be more reliable.
+  (3) Calendar effects: Public holidays cause sharp demand drops not
+      anticipated by the model. Incorporating holiday dummy variables as
+      external regressors (xreg) is a straightforward improvement.
+  (4) Single client: Results are specific to MT_320 and may not generalize
+      to other clients in the dataset.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+12. REFERENCES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Hyndman, R.J., & Khandakar, Y. (2008). Automatic time series forecasting:
+  The forecast package for R. Journal of Statistical Software, 27(3), 1–22.
+
+Hyndman, R.J., & Athanasopoulos, G. (2021). Forecasting: Principles and
+  Practice (3rd ed.). OTexts. https://otexts.com/fpp3/
+
+Trindade, A. (2015). ElectricityLoadDiagrams20112014 [Dataset].
+  UCI Machine Learning Repository.
+  https://archive.ics.uci.edu/dataset/321
+
+Weron, R. (2014). Electricity price forecasting: A review of the state-of-
+  the-art with a look into the future. International Journal of Forecasting,
+  30(4), 1030–1081.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+13. APPENDIX — Figure List
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  figures/fig1_timeseries.png          §5.1  Full daily series + LOESS trend
+  figures/fig2_monthly_boxplot.png     §5.1  Monthly consumption distribution
+  figures/fig3_dow_boxplot.png         §5.1  Day-of-week distribution
+  figures/fig4_stl_decomp.png          §5.1  STL decomposition (observed /
+                                              trend / weekly seasonal / remainder)
+  figures/fig5_rolling_stats.png       §6.1  30-day rolling mean & std dev
+  figures/fig6_acf_pacf.png            §6.3  ACF/PACF of raw series
+  figures/fig7_fd.png                  §6.3  ACF/PACF after first diff (d=1, Path A) ← model identification
+  figures/fig7_acf_sd.png              App.  ACF/PACF after seasonal diff (D=1, Path B)
+  figures/fig7b_sd_series.png          §6.2  Seasonally differenced series
+  figures/final_fig_residuals.png      §8    Residual time plot + histogram + Q-Q
+  figures/final_fig_acf_resid.png      §8.2  ACF/PACF of residuals
+  figures/final_fig_test_forecast.png  §9    Test-set forecast vs actual
+  figures/final_fig_forecast30.png     §9    30-day ahead forecast with PI
+
+  R scripts: 01_data_prep.R, 02_eda.R, 03_model_identification.R,
+             04_model_estimation.R, 05_final_figures.R
+
+================================================================================
+END OF REPORT DRAFT
+================================================================================

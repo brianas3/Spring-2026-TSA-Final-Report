@@ -1,0 +1,6 @@
+.DS_Store
+.Rhistory
+.RDataTmp
+*.rds
+*.zip
+LD2011_2014.txt
